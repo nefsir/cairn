@@ -165,6 +165,23 @@ MIIEabcdef
   expect_eq "$(python3 "$LIB/transcript.py" classify "$TC/cli2.jsonl" 3 | cut -f1)" "skip:short" "classify: 2 user msgs -> skip:short"
   expect_eq "$(python3 "$LIB/transcript.py" classify "$TC/sdk.jsonl" 3 | cut -f1)" "skip:sdk" "classify: sdk-cli -> skip:sdk"
   expect_eq "$(python3 "$LIB/transcript.py" classify "$TC/ide.jsonl" 3 | cut -f1)" "review" "classify: IDE entrypoint is interactive -> review"
+  # Conductor chats are interactive although they run through the SDK; nothing else sdk-* is
+  mk_first() { # $1=file $2=entrypoint $3=text of the first user msg $4=n user msgs in total
+    mk_tr "$1" "$2" "$(($4-1))"
+    python3 -c 'import sys,json;p,e,t=sys.argv[1:];s=open(p).read();open(p,"w").write(json.dumps({"type":"user","entrypoint":e,"message":{"content":[{"type":"text","text":t}]}})+"\n"+s)' "$1" "$2" "$3"; }
+  local CM; CM="$(printf '<system_instruction>\nYou are working inside Conductor, a Mac app that lets the user run many coding agents in parallel.')"
+  mk_first "$TC/co3.jsonl" sdk-ts "$CM" 3;  mk_first "$TC/co2.jsonl" sdk-ts "$CM" 2
+  mk_first "$TC/own.jsonl" sdk-ts "You are running Cairn's post-session review. A transcript is on stdin. USER: $CM" 5
+  mk_first "$TC/mem.jsonl" sdk-cli "You are a Claude-Mem, a specialized observer tool. $CM" 5
+  mk_first "$TC/cocli.jsonl" sdk-cli "$CM" 5;  mk_tr "$TC/ts.jsonl" sdk-ts 5
+  { cat "$TC/co3.jsonl"; cat "$TC/sdk.jsonl"; } > "$TC/mixed.jsonl"
+  expect_eq "$(python3 "$LIB/transcript.py" classify "$TC/co3.jsonl" 3)" "$(printf 'review\t3')" "classify: Conductor chat -> review"
+  expect_eq "$(python3 "$LIB/transcript.py" classify "$TC/co2.jsonl" 3 | cut -f1)" "skip:short" "classify: short Conductor chat keeps the min-msgs gate"
+  expect_eq "$(python3 "$LIB/transcript.py" classify "$TC/own.jsonl" 3 | cut -f1)" "skip:sdk" "classify: cairn's own run quoting Conductor -> skip:sdk"
+  expect_eq "$(python3 "$LIB/transcript.py" classify "$TC/mem.jsonl" 3 | cut -f1)" "skip:sdk" "classify: claude-mem observer quoting Conductor -> skip:sdk"
+  expect_eq "$(python3 "$LIB/transcript.py" classify "$TC/cocli.jsonl" 3 | cut -f1)" "skip:sdk" "classify: Conductor preamble under sdk-cli -> skip:sdk"
+  expect_eq "$(python3 "$LIB/transcript.py" classify "$TC/ts.jsonl" 3 | cut -f1)" "skip:sdk" "classify: other sdk-ts session -> skip:sdk"
+  expect_eq "$(python3 "$LIB/transcript.py" classify "$TC/mixed.jsonl" 3 | cut -f1)" "skip:sdk" "classify: mixed sdk entrypoints -> skip:sdk"
   expect_eq "$(python3 "$LIB/transcript.py" classify "$TC/nope.jsonl" 3 | cut -f1)" "skip:missing" "classify: missing file"
   printf 'not json\n' > "$TC/bad.jsonl"
   expect_eq "$(python3 "$LIB/transcript.py" classify "$TC/bad.jsonl" 3 | cut -f1)" "skip:unreadable" "classify: no JSON lines"

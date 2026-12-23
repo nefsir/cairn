@@ -174,13 +174,27 @@ def count_user(path):
         return 0
 
 
+# Conductor (Mac app) drives interactive chats through the TypeScript Agent SDK and
+# opens each one with this preamble. BOTH signals are required: other tools quote the
+# preamble mid-message (claude-mem observers, cairn's own reviews of these chats).
+_CONDUCTOR_ENTRYPOINT = "sdk-ts"
+_CONDUCTOR_PREAMBLE = "<system_instruction>\nYou are working inside Conductor, a Mac app "
+
+
+def is_conductor(eps, first_user):
+    """True only for a chat opened by Conductor; anything ambiguous stays headless."""
+    return eps == {_CONDUCTOR_ENTRYPOINT} and first_user.startswith(_CONDUCTOR_PREAMBLE)
+
+
 def classify(path, min_user):
-    """Deterministic review gate -> (verdict, user_msgs). Only sdk-* entrypoints are
-    headless; cli / IDE / desktop / missing entrypoint count as interactive."""
+    """Deterministic review gate -> (verdict, user_msgs). sdk-* entrypoints are headless
+    (cairn's own runs, claude-mem, scripts) except Conductor chats; cli / IDE / desktop /
+    missing entrypoint count as interactive."""
     if not os.path.isfile(path):
         return "skip:missing", 0
     n = parsed = 0
     eps = set()
+    first_user = ""
     try:
         for o in _records(path):
             parsed += 1
@@ -188,12 +202,14 @@ def classify(path, min_user):
             if ep:
                 eps.add(str(ep))
             if is_user_text(o):
+                if n == 0:
+                    first_user = content_text((o.get("message") or {}).get("content"))
                 n += 1
     except OSError:
         return "skip:unreadable", 0
     if parsed == 0:
         return "skip:unreadable", 0
-    if eps and all(e.startswith("sdk") for e in eps):
+    if eps and all(e.startswith("sdk") for e in eps) and not is_conductor(eps, first_user):
         return "skip:sdk", n
     if n < min_user:
         return "skip:short", n
